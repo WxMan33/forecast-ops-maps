@@ -343,4 +343,13 @@ _up, _del, _ = r2_sync.plan(_site({"ecmwf": ["2026122812", "2026122800"]}), _buc
 ok(_del == ["data/conus/ecmwf/2026122712/conus-v1-packed/t2m/f00.pack"], f"ECMWF-only sync prunes only its own expired run: {_del}")
 _up, _del, _ = r2_sync.plan(_site({"hrrr": ["2026122818"], "nbm": ["2026122818"]}), _bucket)
 ok(not any("/ecmwf/" in k for k in _del), f"a build without ECMWF never prunes ECMWF objects: {_del}")
+# Actions caches: no workflow's restore-keys prefix may match another workflow's cache key (actions/cache restores the
+# newest key starting with the prefix, so r2-pilot restoring "r2-" would pick up an "r2-ecmwf-..." build and rebuild everything)
+import glob as _glob, re as _re  # noqa: E402
+_wf = {}
+for _f in _glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "*.yml")):
+    _t = open(_f).read()
+    _wf[os.path.basename(_f)] = (set(_re.findall(r'key: "([^"$]*)\$\{\{', _t)), set(_re.findall(r'restore-keys: "([^"]+)"', _t)))
+_clash = [(a, p, b, k) for a, (_, pre) in _wf.items() for p in pre for b, (keys, _) in _wf.items() if b != a for k in keys if k.startswith(p)]
+ok(len(_wf) >= 3 and not _clash, f"cache restore prefixes stay within their own workflow: {_clash}")
 print(f"ok - {n} CONUS packager checks passed (with carry)")

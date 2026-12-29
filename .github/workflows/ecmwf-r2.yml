@@ -30,7 +30,7 @@ jobs:
         run: python pipeline/test_conus.py
       - name: Restore the previous ECMWF build
         uses: actions/cache/restore@v4
-        with: { path: _r2_prev, key: "r2-ecmwf-${{ github.run_id }}", restore-keys: "r2-ecmwf-" }
+        with: { path: _r2_prev, key: "ecmwf-r2-${{ github.run_id }}", restore-keys: "ecmwf-r2-" }
       - name: ECMWF IFS open data 0.25° over the CONUS (00/12Z, F00-F120 every 3 h), packed, checked against the GRIB
         # Source: ECMWF open data on its Google Cloud mirror (gs://ecmwf-open-data), © ECMWF, CC BY 4.0. Measured locally on
         # the 28 Dec 12Z run: build 90 s, checks about 6 min (the Kuchera recomputation is most of it). A failed build or check
@@ -52,4 +52,4 @@ jobs:
         run: rm -rf _r2_prev && mkdir -p _r2_prev && cp -r _r2/data _r2_prev/
       - name: Save the ECMWF build cache
         uses: actions/cache/save@v4
-        with: { path: _r2_prev, key: "r2-ecmwf-${{ github.run_id }}" }
+        with: { path: _r2_prev, key: "ecmwf-r2-${{ github.run_id }}" }
