@@ -111,12 +111,13 @@ jobs:
       - name: Trend archive self-test
         run: node archive/test/test_trends.js
         continue-on-error: true   # a failure shows in the log; the map deployment and the carry-only fallback are unaffected
-      - name: CVG model-trend archive (confirmed 00Z/12Z runs + labelled snapshots)
+      - name: CVG model-trend archive (paused, carried unchanged)
         id: trends
-        # A failed update republishes the previous archive unchanged; it never blocks the map deployment.
+        # Paused by owner decision (heads-up#84 8189447422): the archive's runs come from Open-Meteo, so the collector
+        # makes no source request and republishes the previous archive unchanged until it is rebuilt from our point history.
+        # It never blocks the map deployment.
         run: |
-          node archive/trends.js --site _site --published "https://wxman33.github.io/forecast-ops-maps" --changed-output "$GITHUB_OUTPUT" \
-            || node archive/trends.js --carry-only --site _site --published "https://wxman33.github.io/forecast-ops-maps" \
+          node archive/trends.js --carry-only --paused --site _site --published "https://wxman33.github.io/forecast-ops-maps" \
             || echo "::warning::trend archive unavailable this run"
       - if: steps.build.outputs.changed == 'true' || steps.trends.outputs.trends_changed == 'true' || steps.conus.outputs.conus_changed == 'true' || steps.nbm.outputs.nbm_changed == 'true' || github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@v3
