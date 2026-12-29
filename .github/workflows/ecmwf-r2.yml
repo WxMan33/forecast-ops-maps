@@ -1,0 +1,55 @@
+# ECMWF IFS map tiles for R2, as their own job (split out of "R2 maps (CONUS packed tiles)"). ECMWF open data posts two
+# runs a day (00Z complete by about 08:00Z, 12Z by about 20:00Z), so this runs twice a day, with a catch-up pass two hours
+# later for a run that was still arriving; a run already built is carried from the previous build (Actions cache,
+# hash-checked) and only checked again. Same R2 secrets and variables as r2-pilot.yml. This job's site holds only
+# data/conus/ecmwf/, so its sync can neither upload nor prune HRRR, NBM or RRFS objects (pipeline/r2_sync.py prunes a model
+# only when the build carries that model's index); r2-pilot.yml no longer builds ECMWF, so it never prunes ECMWF either.
+name: R2 maps (ECMWF IFS)
+on:
+  schedule:
+    - cron: "50 8,20 * * *"    # after the 00Z / 12Z open-data runs are complete
+    - cron: "50 10,22 * * *"   # catch-up for a run that was still arriving
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: r2-ecmwf, cancel-in-progress: false }
+jobs:
+  ecmwf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ vars.R2_BUCKET }}
+      R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install -q -r pipeline/requirements.txt boto3==1.35.99
+      - name: Self-test
+        run: python pipeline/test_conus.py
+      - name: Restore the previous ECMWF build
+        uses: actions/cache/restore@v4
+        with: { path: _r2_prev, key: "ecmwf-r2-${{ github.run_id }}", restore-keys: "ecmwf-r2-" }
+      - name: ECMWF IFS open data 0.25° over the CONUS (00/12Z, F00-F120 every 3 h), packed, checked against the GRIB
+        # Source: ECMWF open data on its Google Cloud mirror (gs://ecmwf-open-data), © ECMWF, CC BY 4.0. Measured locally on
+        # the 28 Dec 12Z run: build 90 s, checks about 6 min (the Kuchera recomputation is most of it). A failed build or check
+        # uploads nothing, so R2 keeps its existing ECMWF data.
+        timeout-minutes: 25
+        run: |
+          python pipeline/ecmwf.py --pack --site _r2 --prev _r2_prev --published "${R2_PUBLIC_URL%/}"
+          python pipeline/spotcheck_conus.py _r2 auto 0 --model ecmwf
+          python pipeline/spotcheck_conus.py _r2 auto 6 --model ecmwf
+          python pipeline/spotcheck_conus.py _r2 auto 96 --model ecmwf --skip asnowk_run
+          python pipeline/spotcheck_conus.py _r2 auto 24 --model ecmwf --only asnowk_run
+      - name: Upload changes to R2 and remove expired ECMWF runs
+        shell: bash   # -o pipefail: a missing setting or failed upload fails the run (tee alone would hide it)
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python pipeline/r2_sync.py --site _r2 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep this build for the next run
+        run: rm -rf _r2_prev && mkdir -p _r2_prev && cp -r _r2/data _r2_prev/
+      - name: Save the ECMWF build cache
+        uses: actions/cache/save@v4
+        with: { path: _r2_prev, key: "ecmwf-r2-${{ github.run_id }}" }

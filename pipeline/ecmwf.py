@@ -3,8 +3,8 @@
 does the tiling, label points, carry-forward and manifests; this file says which ECMWF messages make each field, which
 cells are published and which runs to keep).
 
-Source: ECMWF open data on its AWS mirror (s3://ecmwf-forecasts, eu-central-1), the same files ECMWF serves at
-data.ecmwf.int: YYYYMMDD/HHz/ifs/0p25/oper/YYYYMMDDHH0000-<step>h-oper-fc.grib2 with a JSON-lines .index (param, levtype,
+Source: ECMWF open data on its Google Cloud mirror (gs://ecmwf-open-data, ECMWF's own distribution partner), the same files
+ECMWF serves at data.ecmwf.int and on AWS (s3://ecmwf-forecasts): YYYYMMDD/HHz/ifs/0p25/oper/YYYYMMDDHH0000-<step>h-oper-fc.grib2 with a JSON-lines .index (param, levtype,
 step, _offset, _length) used to fetch only the messages needed, by byte range. 00Z and 12Z runs, steps 0-120 every 3 h.
 
 Grid: the global 0.25 degree regular lat-lon grid (1440 x 721, first point 90N 180W, rows north to south). Published: the
@@ -33,7 +33,10 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hrrr, conus, fields as FX  # noqa: E402
 
-BUCKET = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com"
+# Google Cloud, not AWS: from GitHub-hosted runners the AWS mirror throttles with 503 SlowDown. On 29 Dec 2026 a full
+# build (the 12Z run, 648 requests, 245 MB) took 1,051 s from AWS (963 retries) and 90 s from Google Cloud, with identical
+# packs; the 20-min step limit had cut 38 of the previous 46 R2 runs.
+BUCKET = "https://storage.googleapis.com/ecmwf-open-data"
 CYCLES = (0, 12)                    # 00Z and 12Z (the 06/18Z open-data runs stop at 90 h)
 STEPS = list(range(0, 121, 3))      # 0-120 h every 3 h: 41 steps
 KEEP = 2                            # the two newest runs (enough for the cycle comparison)
@@ -48,7 +51,7 @@ KUCHERA_LEVELS = (1000, 925, 850, 700, 600, 500)   # hPa; 2t is the surface leve
 KUCHERA_FORMULA = ("Tmax = max(2t, t at each of 1000/925/850/700/600/500 hPa whose pressure is <= the cell's surface pressure sp), K; "
                    "ratio = 12 + 2*(271.16 - Tmax) if Tmax > 271.16 else 12 + (271.16 - Tmax); ratio floored at 0, no upper cap")
 UTC = dt.timezone.utc
-SRC = "ECMWF IFS open data YYYYMMDDHH0000-<step>h-oper-fc.grib2 (0.25 degree, AWS mirror s3://ecmwf-forecasts)"
+SRC = "ECMWF IFS open data YYYYMMDDHH0000-<step>h-oper-fc.grib2 (0.25 degree, Google Cloud mirror gs://ecmwf-open-data)"
 CREDIT = "© ECMWF, CC BY 4.0 (open data; cropped and encoded by Forecast Ops)"
 TERMS = ("ECMWF open data: Copyright © ECMWF, licensed under Creative Commons Attribution 4.0 International (CC BY 4.0, "
          "https://creativecommons.org/licenses/by/4.0/). Changes made by Forecast Ops: cropped to native 0.25 degree cells over the CONUS "
@@ -274,6 +277,16 @@ FIELDS = {
 }
 
 
+def listed_indexes(xml):
+    """(step, LastModified) of each step's .index in a ListObjectsV2 reply. Read per <Contents> entry: Google Cloud Storage puts
+    other elements (Generation, MetaGeneration) between Key and LastModified, which AWS does not."""
+    out = []
+    for entry in re.findall(r"<Contents>(.*?)</Contents>", xml, re.S):
+        k = re.search(r"<Key>[^<]*-(\d+)h-oper-fc\.index</Key>", entry); m = re.search(r"<LastModified>([^<]+)</LastModified>", entry)
+        if k and m: out.append((k.group(1), m.group(1)))
+    return out
+
+
 def available(now, days=2):
     """{cycle: {step: LastModified}} for 00/12Z runs of the last `days` days with step 0's index posted (steps in STEPS only)."""
     out = {}
@@ -287,7 +300,7 @@ def available(now, days=2):
                 q = f"{BUCKET}/?list-type=2&prefix={c:%Y%m%d}/{c:%H}z/ifs/0p25/oper/&max-keys=1000" + (f"&continuation-token={hrrr.urllib.parse.quote(token)}" if token else "")
                 try: x = http(q).decode()
                 except Exception: break
-                for step, mod in re.findall(r"<Key>[^<]*-(\d+)h-oper-fc\.index</Key><LastModified>([^<]+)</LastModified>", x):
+                for step, mod in listed_indexes(x):
                     if int(step) in STEPS: posted[int(step)] = mod
                 t = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", x)
                 if not t: break
