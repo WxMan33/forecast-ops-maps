@@ -14,7 +14,7 @@ uploaded, deleted, and kept, so the pilot can report storage and request counts.
 import argparse, hashlib, json, mimetypes, os, sys
 
 
-MODELS = ("nbm", "rrfs", "ecmwf")   # models published under data/conus/<model>/ with their own index.json (HRRR: data/conus/index.json)
+MODELS = ("nbm", "rrfs", "ecmwf", "severe-hrrr")   # folders under data/conus/<model>/ with their own index.json (HRRR: data/conus/index.json; severe-hrrr: pipeline/severe_pack.py)
 
 
 def plan(site, existing):
