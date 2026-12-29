@@ -108,16 +108,19 @@ jobs:
         with: { path: _conus_prev, key: "conus-${{ github.run_id }}" }
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - name: Trend archive self-test
-        run: node archive/test/test_trends.js
+      - name: Trend archive self-tests
+        run: node archive/test/test_trends.js && node archive/test/test_trends_points.js
         continue-on-error: true   # a failure shows in the log; the map deployment and the carry-only fallback are unaffected
-      - name: CVG model-trend archive (paused, carried unchanged)
+      - name: CVG model-trend archive from our point files
         id: trends
-        # Paused by owner decision (heads-up#84 8189447422): the archive's runs come from Open-Meteo, so the collector
-        # makes no source request and republishes the previous archive unchanged until it is rebuilt from our point history.
-        # It never blocks the map deployment.
+        # Rebuilt from WxMan33/forecast-ops feeds/points (NOAA public domain, ECMWF open data CC BY 4.0) with the commercial
+        # Model Blend's own code (archive/trends-points.js). The Open-Meteo collector (archive/trends.js) stays off by owner
+        # decision (heads-up#84 8189447422) and its archive is not carried. Reads the forecast-ops Pages site, its commit
+        # history (GitHub API with this run's own token, read-only) and raw.githubusercontent.com. Never blocks the maps.
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: |
-          node archive/trends.js --carry-only --paused --site _site --published "https://wxman33.github.io/forecast-ops-maps" \
+          node archive/trends-points.js --site _site --published "https://wxman33.github.io/forecast-ops-maps" --changed-output "$GITHUB_OUTPUT" \
+            || node archive/trends-points.js --carry-only --site _site --published "https://wxman33.github.io/forecast-ops-maps" \
             || echo "::warning::trend archive unavailable this run"
       - if: steps.build.outputs.changed == 'true' || steps.trends.outputs.trends_changed == 'true' || steps.conus.outputs.conus_changed == 'true' || steps.nbm.outputs.nbm_changed == 'true' || github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@v3
