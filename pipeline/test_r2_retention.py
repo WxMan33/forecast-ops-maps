@@ -50,6 +50,14 @@ for why, d in UNSAFE.items():
 ok(R.check_rules({}) == [], "no rules at all is safe")
 try: R.rule_prefixes({"Rulez": []}); ok(False, "an unreadable document is an error")
 except ValueError: ok(True, "an unreadable document is an error, not 'safe'")
+ok(R.check_rules({"rules": []}) == [] and R.check_rules({"Rules": []}) == [], "an empty rules list (today's bucket) is safe")
+ok(R.check_rules({"result": {"rules": []}}) == [], "the Cloudflare API envelope with no rules is safe")
+ok(R.check_rules({"result": cf("data/conus/")}) and R.check_rules({"success": True, "result": cf("data/runs/", "data/")}),
+   "the Cloudflare API envelope is unwrapped: an unsafe rule inside it is refused")
+ok(R.check_rules({"result": cf("data/runs/")}) == [], "the envelope with a data/runs/ rule is safe")
+for bad in ({"rules": [{"id": "n", "conditions": {"prefix": 7}}]}, {"Rules": [{"ID": "n", "Filter": {"Prefix": ["data/"]}}]}, ["rules"]):
+    try: R.rule_prefixes(bad); ok(False, f"accepted {bad!r}")
+    except ValueError: ok(True, f"a malformed document is a clear error, not a traceback: {bad!r}")
 
 # --- the command line ---
 with tempfile.TemporaryDirectory() as t:

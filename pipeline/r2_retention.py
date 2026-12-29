@@ -24,16 +24,26 @@ RUNS = "data/runs/"   # the only prefix a lifecycle rule may cover
 
 
 def rule_prefixes(doc):
-    """[(rule id, prefix)] for every rule in a Cloudflare or S3 lifecycle document; no prefix means the whole bucket."""
+    """[(rule id, prefix)] for every rule in a Cloudflare or S3 lifecycle document; no prefix means the whole bucket.
+    Accepts the Cloudflare API envelope {"result": {"rules": [...]}}. An empty rules list is a bucket with no rules."""
+    if not isinstance(doc, dict):
+        raise ValueError("lifecycle document must be a JSON object")
+    if isinstance(doc.get("result"), dict):
+        doc = doc["result"]
+    if not doc:
+        return []
+    if "rules" not in doc and "Rules" not in doc:
+        raise ValueError("no lifecycle rules found: expected a Cloudflare 'rules' or an S3 'Rules' list")
     out = []
-    for r in doc.get("rules", []):
+    for r in doc.get("rules") or []:
         out.append((r.get("id", "?"), ((r.get("conditions") or {}).get("prefix")) or ""))
-    for r in doc.get("Rules", []):
+    for r in doc.get("Rules") or []:
         f = r.get("Filter") or {}
         p = f.get("Prefix") if "Prefix" in f else (f.get("And") or {}).get("Prefix") if "And" in f else r.get("Prefix")
         out.append((r.get("ID", "?"), p or ""))
-    if not out and doc:
-        raise ValueError("no lifecycle rules found: expected a Cloudflare 'rules' or an S3 'Rules' list")
+    for rid, p in out:
+        if not isinstance(p, str):
+            raise ValueError(f"rule '{rid}' has a prefix that is not a string: {p!r}")
     return out
 
 
