@@ -195,6 +195,15 @@ with tempfile.TemporaryDirectory() as _site:
 # 12. ECMWF IFS open data: 3-hourly steps to F120, two runs kept (newest may be partial), ptype codes, the lat-lon crop
 import ecmwf  # noqa: E402
 ok(ecmwf.STEPS == list(range(0, 121, 3)) and len(ecmwf.STEPS) == 41 and ecmwf.CYCLES == (0, 12), "ECMWF steps: F00-F120 every 3 h (41), 00Z and 12Z runs")
+# the run listing, as each mirror writes it: Google Cloud puts Generation/MetaGeneration between Key and LastModified
+_aws = ("<ListBucketResult><Contents><Key>20261228/12z/ifs/0p25/oper/20261228120000-0h-oper-fc.index</Key><LastModified>2026-12-28T19:30:00.000Z</LastModified>"
+        "<Size>9</Size></Contents><Contents><Key>20261228/12z/ifs/0p25/oper/20261228120000-0h-oper-fc.grib2</Key><LastModified>x</LastModified></Contents></ListBucketResult>")
+_gcs = ("<ListBucketResult><Contents><Key>20261228/12z/ifs/0p25/oper/20261228120000-3h-oper-fc.index</Key><Generation>1798</Generation><MetaGeneration>1</MetaGeneration>"
+        "<LastModified>2026-12-28T19:34:05.992Z</LastModified><ETag>\"e\"</ETag><Size>9</Size></Contents>"
+        "<Contents><Key>20261228/12z/ifs/0p25/oper/20261228120000-6h-oper-fc.index</Key><Generation>1799</Generation><LastModified>2026-12-28T19:35:00.000Z</LastModified></Contents></ListBucketResult>")
+ok(ecmwf.listed_indexes(_aws) == [("0", "2026-12-28T19:30:00.000Z")], "ECMWF listing (AWS layout): each step's .index with its LastModified; GRIB keys ignored")
+ok(ecmwf.listed_indexes(_gcs) == [("3", "2026-12-28T19:34:05.992Z"), ("6", "2026-12-28T19:35:00.000Z")], "ECMWF listing (Google Cloud layout, extra elements before LastModified)")
+ok(ecmwf.BUCKET == "https://storage.googleapis.com/ecmwf-open-data" and "Google Cloud" in ecmwf.SRC, "ECMWF source: the Google Cloud mirror (the AWS mirror throttles runners)")
 _now = dt.datetime(2026, 11, 24, 9, tzinfo=UTC)
 _av = {dt.datetime(2026, 11, 24, 0, tzinfo=UTC): {h: "x" for h in range(0, 49, 3)}, dt.datetime(2026, 11, 23, 12, tzinfo=UTC): {h: "x" for h in ecmwf.STEPS},
        dt.datetime(2026, 11, 23, 0, tzinfo=UTC): {h: "x" for h in ecmwf.STEPS}}
@@ -317,4 +326,21 @@ ok(_ks["snowRatio"] == "kuchera" and "271.16" in _ks["snowRatioFormula"] and "EN
    and all(_ks[x] == _ts[x] for x in ("units", "scale", "displayStep", "coarse", "window", "firstHour")),
    "Kuchera field: same encoding, units, levels and window as the 10:1 run total; ratio method and formula in the manifest; end-of-interval approximation stated")
 ok(_ts["snowRatio"] == 10 and "10:1" in _ts["label"], "the 10:1 ECMWF snowfall field is unchanged")
+# split jobs: the ECMWF job's site (ECMWF only) and r2-pilot's site (no ECMWF) never prune each other's objects
+import tempfile, json as _json, r2_sync  # noqa: E402
+_bucket = {k: 1 for k in ("data/conus/index.json", "data/conus/hrrr/2026122818/conus-v1-packed/t2m/f00.pack", "data/conus/nbm/index.json",
+                          "data/conus/nbm/2026122818/conus-v1-packed/t2m/f01.pack", "data/conus/ecmwf/index.json",
+                          "data/conus/ecmwf/2026122800/conus-v1-packed/t2m/f00.pack", "data/conus/ecmwf/2026122712/conus-v1-packed/t2m/f00.pack")}
+def _site(models):
+    d = tempfile.mkdtemp()
+    for m, runs in models.items():
+        base = os.path.join(d, "data", "conus") if m == "hrrr" else os.path.join(d, "data", "conus", m)
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, "index.json"), "w") as f:
+            _json.dump({"runs": [{"path": f"data/conus/{m}/{r}/conus-v1-packed"} for r in runs]}, f)
+    return d
+_up, _del, _ = r2_sync.plan(_site({"ecmwf": ["2026122812", "2026122800"]}), _bucket)
+ok(_del == ["data/conus/ecmwf/2026122712/conus-v1-packed/t2m/f00.pack"], f"ECMWF-only sync prunes only its own expired run: {_del}")
+_up, _del, _ = r2_sync.plan(_site({"hrrr": ["2026122818"], "nbm": ["2026122818"]}), _bucket)
+ok(not any("/ecmwf/" in k for k in _del), f"a build without ECMWF never prunes ECMWF objects: {_del}")
 print(f"ok - {n} CONUS packager checks passed (with carry)")
