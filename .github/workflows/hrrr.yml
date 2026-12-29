@@ -43,6 +43,8 @@ jobs:
         uses: actions/cache/restore@v4
         with: { path: _conus_prev, key: "conus-${{ github.run_id }}", restore-keys: "conus-" }
       - name: Restore the previous R2 HRRR build
+        continue-on-error: true   # without it every hour is rebuilt (and re-uploaded); Pages is unaffected
+        timeout-minutes: 5
         uses: actions/cache/restore@v4
         with: { path: _r2h_prev, key: "hrrr-r2-${{ github.run_id }}", restore-keys: "hrrr-r2-" }
       - name: Full-CONUS HRRR tiles (beta; conus-v1) and the packed R2 tiles, from one download, each spot-checked against the GRIB
@@ -70,6 +72,7 @@ jobs:
         if: steps.conus.outputs.r2_ok == 'true'
         id: r2
         continue-on-error: true
+        timeout-minutes: 10   # a hung upload fails this step only; it can't run the job to its limit and cancel the Pages deploy
         shell: bash   # -o pipefail: a missing setting or failed upload fails this step (tee alone would hide it)
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -77,9 +80,13 @@ jobs:
         run: python pipeline/r2_sync.py --site _r2h | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep this R2 HRRR build for the next run
         if: steps.conus.outputs.r2_ok == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
         run: rm -rf _r2h_prev && mkdir -p _r2h_prev && cp -r _r2h/data _r2h_prev/
       - name: Save the R2 HRRR build cache
         if: steps.conus.outputs.r2_ok == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/save@v4
         with: { path: _r2h_prev, key: "hrrr-r2-${{ github.run_id }}" }
       - name: NBM temperature and PoP tiles (beta; conus-v1) and source-grid spot check
