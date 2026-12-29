@@ -29,6 +29,8 @@ def rule_prefixes(doc):
     if not isinstance(doc, dict):
         raise ValueError("lifecycle document must be a JSON object")
     if isinstance(doc.get("result"), dict):
+        if "rules" in doc or "Rules" in doc:
+            raise ValueError("ambiguous lifecycle document: rules both inside 'result' and at the top level")
         doc = doc["result"]
     if not doc:
         return []

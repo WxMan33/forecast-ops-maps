@@ -55,7 +55,9 @@ ok(R.check_rules({"result": {"rules": []}}) == [], "the Cloudflare API envelope 
 ok(R.check_rules({"result": cf("data/conus/")}) and R.check_rules({"success": True, "result": cf("data/runs/", "data/")}),
    "the Cloudflare API envelope is unwrapped: an unsafe rule inside it is refused")
 ok(R.check_rules({"result": cf("data/runs/")}) == [], "the envelope with a data/runs/ rule is safe")
-for bad in ({"rules": [{"id": "n", "conditions": {"prefix": 7}}]}, {"Rules": [{"ID": "n", "Filter": {"Prefix": ["data/"]}}]}, ["rules"]):
+ok(R.check_rules({"rules": [], "Rules": [{"ID": "x", "Filter": {"Prefix": "data/"}}]}), "both lists are read: an unsafe S3 rule beside an empty Cloudflare list is refused")
+for bad in ({"result": {"rules": []}, "rules": [{"id": "x", "conditions": {"prefix": "data/"}}]}, {"result": {"rules": []}, "Rules": []},
+            {"rules": [{"id": "n", "conditions": {"prefix": 7}}]}, {"Rules": [{"ID": "n", "Filter": {"Prefix": ["data/"]}}]}, ["rules"]):
     try: R.rule_prefixes(bad); ok(False, f"accepted {bad!r}")
     except ValueError: ok(True, f"a malformed document is a clear error, not a traceback: {bad!r}")
 
