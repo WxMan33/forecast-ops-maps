@@ -1,11 +1,13 @@
 // Test-only (synthetic): replaces fetch with Open-Meteo/NWS look-alike responses. MOCK_MODE=shifted makes
-// single-run responses start one hour late (must be rejected); MOCK_PUBLISHED=dir serves a "live site".
+// single-run responses start one hour late (must be rejected); MOCK_PUBLISHED=dir serves a "live site";
+// MOCK_DENY_SOURCES=1 refuses every other host.
 const fs = require("fs"), path = require("path");
 const H = 3600e3, NOW = Date.parse(process.env.MOCK_NOW || "2026-11-04T20:00:00Z");
 const json = (o, s = 200) => ({ ok: s < 400, status: s, json: async () => o, text: async () => JSON.stringify(o), arrayBuffer: async () => Buffer.from(JSON.stringify(o)) });
 global.fetch = async (url) => {
   const u = new URL(url), q = u.searchParams;
   if (process.env.MOCK_PUBLISHED && u.host === "published.test") { const f = path.join(process.env.MOCK_PUBLISHED, u.pathname); if (!fs.existsSync(f)) return json({ error: true }, 404); const b = fs.readFileSync(f); return { ok: true, status: 200, json: async () => JSON.parse(b), arrayBuffer: async () => b }; }
+  if (process.env.MOCK_DENY_SOURCES) throw new Error("mock: source request refused: " + u.host); // paused runs must reach only the published site
   if (u.pathname.endsWith("/static/meta.json")) { const t = Math.floor((NOW - 6 * H) / (6 * H)) * 6 * H; return json({ last_run_initialisation_time: t / 1000, last_run_availability_time: (t + 5 * H) / 1000, update_interval_seconds: 21600 }); }
   if (u.host === "single-runs-api.open-meteo.com") {
     const run = Date.parse(q.get("run") + ":00Z") + (process.env.MOCK_MODE === "shifted" ? H : 0), n = +q.get("forecast_days") * 24, off = -18000, model = q.get("models");

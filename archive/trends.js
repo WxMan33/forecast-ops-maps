@@ -123,7 +123,12 @@ async function carryOnly() {
   const prev = await http(`${PUBLISHED}/${rel("index.json")}`);
   const files = [...(prev.cycles || []).flatMap((c) => Object.values(c.sources).filter((x) => x.file)), ...(prev.snapshots || []).flatMap((s) => Object.values(s.sources))];
   for (const f of files) { const b = await http(`${PUBLISHED}/${rel(f.file)}`, false); if (sha(b) !== f.sha256) throw new Error(`hash mismatch ${f.file}`); const full = path.join(SITE, rel(f.file)); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, b); }
-  write("index.json", { ...prev, notes: [...(prev.notes || []), `update failed at ${new Date(NOW).toISOString()}; previous archive republished unchanged`] });
+  /* --paused: the collector is off by owner decision (heads-up#84 8189447422: its runs come from Open-Meteo, so it carries
+     until it is rebuilt from our point history). One note says so, in place of the failure notes, so the list never grows. */
+  const paused = process.argv.includes("--paused"), PAUSE = "collector paused (Open-Meteo); previous archive republished unchanged until it is rebuilt from our point history";
+  const notes = paused ? [...(prev.notes || []).filter((n) => n !== PAUSE && !/; previous archive republished unchanged$/.test(n)), PAUSE]
+    : [...(prev.notes || []), `update failed at ${new Date(NOW).toISOString()}; previous archive republished unchanged`];
+  write("index.json", { ...prev, notes });
   console.log(`trends: previous archive republished (${files.length} files)`);
 }
 (process.argv.includes("--carry-only") ? carryOnly() : main()).catch((e) => { console.error(e); process.exit(1); });

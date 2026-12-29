@@ -26,5 +26,13 @@ try {
   ok(r3.ok && /hash mismatch/.test(r3.out), "a changed published file is detected and refetched, not carried");
   const r4 = run(["--carry-only", "--site", path.join(root, "s4"), "--published", "https://published.test"], { MOCK_PUBLISHED: s2 });
   ok(r4.ok && /republished/.test(r4.out), "carry-only republishes the previous archive unchanged");
+  /* paused (heads-up#84 8189447422): no source request at all, one pause note however many runs */
+  const s5 = path.join(root, "s5"), r5 = run(["--carry-only", "--paused", "--site", s5, "--published", "https://published.test"], { MOCK_PUBLISHED: path.join(root, "s4"), MOCK_DENY_SOURCES: "1" });
+  const s6 = path.join(root, "s6"), r6 = run(["--carry-only", "--paused", "--site", s6, "--published", "https://published.test"], { MOCK_PUBLISHED: s5, MOCK_DENY_SOURCES: "1" });
+  ok(!/source request refused/.test(r5.out + r6.out), "paused: no Open-Meteo or other source request");
+  const notes = JSON.parse(fs.readFileSync(path.join(s6, "data/trends/CVG/index.json"), "utf8")).notes;
+  ok(r5.ok && r6.ok && notes.filter((x) => /collector paused/.test(x)).length === 1 && !notes.some((x) => /^update failed/.test(x)), `paused: one pause note after two runs, failure notes cleared (${JSON.stringify(notes)})`);
+  const a = fs.readdirSync(path.join(root, "s4", "data/trends/CVG"), { recursive: true }).filter((f) => !/index\.json$/.test(f)).sort(), b = fs.readdirSync(path.join(s6, "data/trends/CVG"), { recursive: true }).filter((f) => !/index\.json$/.test(f)).sort();
+  ok(a.length > 0 && JSON.stringify(a) === JSON.stringify(b), `paused: the same archive files are republished (${a.length})`);
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
 console.log(`ok - ${n} trend-archive builder checks passed (synthetic responses)`);
