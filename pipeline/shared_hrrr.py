@@ -26,7 +26,7 @@ Usage:
 import argparse, datetime as dt, json, os, re, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hrrr, conus, spotcheck_conus  # noqa: E402
+import hrrr, conus, spotcheck_conus, severe_pack  # noqa: E402
 
 CYCLE_RE = re.compile(r"/hrrr\.(\d{8})/conus/hrrr\.t(\d{2})z\.")
 CAP_BYTES = 3_000_000_000   # memory bound: past this, the oldest cycle's messages are dropped (re-downloaded if needed again)
@@ -158,12 +158,29 @@ def set_mode(pack):
     for k in conus.CARRY_STATS: conus.CARRY_STATS[k] = 0
 
 
+def build_severe(a):
+    """The severe packs into the R2 site, from the same download cache, then their spot check against the GRIB. A failure
+    removes the folder from the site, so the R2 sync neither uploads nor prunes it (the bucket keeps its previous packs,
+    which the pages call stale once they are 12 h old). Never affects the Pages or CONUS R2 outputs."""
+    root = os.path.join(a.r2_site, severe_pack.ROOT)
+    try:
+        now = dt.datetime.fromisoformat(a.now.replace("Z", "+00:00")) if a.now else None
+        severe_pack.build(a.r2_site, a.r2_prev, now, a.max_hours)
+        severe_pack.spotcheck(a.r2_site)
+        return {"ok": True}
+    except Exception as e:
+        import shutil
+        shutil.rmtree(root, ignore_errors=True)
+        return {"ok": False, "why": f"{type(e).__name__}: {str(e)[:300]}"}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for side in ("pages", "r2"):
         ap.add_argument(f"--{side}-site", required=True); ap.add_argument(f"--{side}-prev"); ap.add_argument(f"--{side}-published", required=True)
     ap.add_argument("--pages-spotcheck-json"); ap.add_argument("--changed-output"); ap.add_argument("--status")
     ap.add_argument("--now"); ap.add_argument("--max-hours", type=int)
+    ap.add_argument("--severe", action="store_true", help="also build the severe ingredient packs (pipeline/severe_pack.py) into the R2 site")
     a = ap.parse_args()
     cache, _ = install()
     common = (["--now", a.now] if a.now else []) + (["--max-hours", str(a.max_hours)] if a.max_hours else [])
@@ -182,17 +199,19 @@ def main():
             why = why and f"spot check: {why}"
         res[side] = {"ok": ok, **({"why": why} if not ok else {})}
     set_mode(False)
+    if a.severe: res["severe"] = build_severe(a)
     cache.drop()   # this poll's cycles are done: nothing is kept past the process
     report = {"outputs": res, "seconds": round(time.time() - t0, 1), "downloads": cache.n}
     print("shared HRRR:", json.dumps(report))
     if a.status:
         with open(a.status, "a") as fp:
             fp.write(f"pages_ok={'true' if res['pages']['ok'] else 'false'}\nr2_ok={'true' if res['r2']['ok'] else 'false'}\n")
+            if "severe" in res: fp.write(f"severe_ok={'true' if res['severe']['ok'] else 'false'}\n")
             n = cache.n
             fp.write(f"summary=HRRR one download: {n['grib_downloaded']} GRIB messages ({n['grib_bytes'] / 1e6:.0f} MB) fetched, "
                      f"{n['grib_hits']} served again from the cache ({n['grib_hit_bytes'] / 1e6:.0f} MB not re-downloaded); "
                      f".idx {n['idx_downloaded']} fetched, {n['idx_hits']} reused\n")
-    return 0 if all(r["ok"] for r in res.values()) else 1
+    return 0 if all(r["ok"] for k, r in res.items() if k != "severe") else 1   # severe has its own status line
 
 
 if __name__ == "__main__":

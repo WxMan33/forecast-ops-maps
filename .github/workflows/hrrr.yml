@@ -55,9 +55,16 @@ jobs:
         #   blocks the Tri-State deployment. Every field of the newest run's f06 is decoded from the built tiles and
         #   compared with the GRIB grid (airports, the field's maximum and random non-zero cells, all three zoom levels).
         # - R2: a failed build or check uploads nothing, so the bucket keeps its HRRR data (r2_ok=false).
+        # - Severe packs (--severe; pipeline/severe_pack.py, heads-up#84 8196418132): built into the R2 site from the same download
+        #   and spot-checked against the GRIB; a failure removes them from the site (severe_ok=false), so the bucket keeps its
+        #   previous packs and nothing else changes. Its self-test runs on its own: if it fails, only the severe packs are skipped
+        #   (severe_ok=false) and the HRRR build runs as before. No new schedule; they are uploaded with the CONUS R2 tiles below.
         run: |
+          SEVERE=--severe
+          python pipeline/test_severe_pack.py \
+            || { SEVERE=; echo "severe_ok=false" >> "$GITHUB_OUTPUT"; echo "::warning::severe pack self-test failed; severe packs skipped this run"; }
           python pipeline/test_conus.py && python pipeline/test_shared_hrrr.py \
-            && python pipeline/shared_hrrr.py --pages-site _site --pages-prev _conus_prev --pages-published "https://wxman33.github.io/forecast-ops-maps" \
+            && python pipeline/shared_hrrr.py $SEVERE --pages-site _site --pages-prev _conus_prev --pages-published "https://wxman33.github.io/forecast-ops-maps" \
                  --pages-spotcheck-json _site/data/conus/spotcheck.json --r2-site _r2h --r2-prev _r2h_prev --r2-published "${R2_PUBLIC_URL%/}" \
                  --changed-output "$GITHUB_OUTPUT" --status "$GITHUB_OUTPUT" \
             || echo "::warning::shared HRRR build reported a failed output (see pages_ok / r2_ok)"
@@ -66,9 +73,11 @@ jobs:
             || echo "::warning::CONUS tiles unavailable this run"
           grep '^summary=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY" || true
       - name: Upload the packed HRRR tiles to R2 and remove expired HRRR runs
-        # Only after both the R2 build and its spot check passed. This site holds only data/conus/index.json and
-        # data/conus/hrrr/, so the sync can neither upload nor prune NBM, RRFS or ECMWF objects. A failure here shows on the
-        # run but never blocks the Pages deployment.
+        # Only after both the R2 build and its spot check passed. This site holds only data/conus/index.json, data/conus/hrrr/
+        # and (when they built and passed their spot check) the severe packs under data/conus/severe-hrrr/, so the sync can
+        # neither upload nor prune NBM, RRFS or ECMWF objects; with no severe index here it prunes nothing under severe-hrrr/.
+        # Severe packs that passed are not uploaded when the CONUS R2 output failed (the pages call them stale after 12 h).
+        # A failure here shows on the run but never blocks the Pages deployment.
         if: steps.conus.outputs.r2_ok == 'true'
         id: r2
         continue-on-error: true
