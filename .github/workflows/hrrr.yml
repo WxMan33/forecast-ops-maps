@@ -1,6 +1,8 @@
 # Builds the HRRR Tri-State map packages and the full-CONUS beta tiles, and publishes them with GitHub Pages (Actions artifact
 # deployment: no data branch, no history growth). A deployment happens only after the whole site has
 # been assembled and checked, so a failed run leaves the previous deployment in place.
+# The full-CONUS HRRR step also builds the packed HRRR tiles for R2 from the same download (pipeline/shared_hrrr.py) and
+# uploads them; r2-pilot.yml no longer builds HRRR. An R2 failure never blocks or changes the Pages deployment.
 name: HRRR maps
 on:
   schedule:
@@ -15,14 +17,18 @@ concurrency: { group: hrrr-pages, cancel-in-progress: false }
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    env:
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ vars.R2_BUCKET }}
+      R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
     outputs:
       changed: ${{ steps.build.outputs.changed == 'true' || steps.trends.outputs.trends_changed == 'true' || steps.conus.outputs.conus_changed == 'true' || steps.nbm.outputs.nbm_changed == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: python -m pip install -q -r pipeline/requirements.txt
+      - run: python -m pip install -q -r pipeline/requirements.txt boto3==1.35.99
       - name: Pipeline self-test
         run: python pipeline/test_hrrr.py
       - name: Build site (new runs processed, retained runs carried forward with hash checks)
@@ -36,18 +42,54 @@ jobs:
       - name: Restore previous CONUS build
         uses: actions/cache/restore@v4
         with: { path: _conus_prev, key: "conus-${{ github.run_id }}", restore-keys: "conus-" }
-      - name: Full-CONUS HRRR tiles (beta; conus-v1) and source-grid spot check
+      - name: Restore the previous R2 HRRR build
+        continue-on-error: true   # without it every hour is rebuilt (and re-uploaded); Pages is unaffected
+        timeout-minutes: 5
+        uses: actions/cache/restore@v4
+        with: { path: _r2h_prev, key: "hrrr-r2-${{ github.run_id }}", restore-keys: "hrrr-r2-" }
+      - name: Full-CONUS HRRR tiles (beta; conus-v1) and the packed R2 tiles, from one download, each spot-checked against the GRIB
         id: conus
-        # Separate from the Tri-State packages: a failure republishes the previous CONUS data unchanged
-        # (or none), and never blocks the Tri-State deployment. Before publishing, every field of the newest
-        # run's f06 is decoded from the built tiles and compared with the GRIB grid (airports, the field's
-        # maximum and random non-zero cells, all three zoom levels); any mismatch republishes the previous data.
+        # One process downloads each new HRRR message once and builds both outputs with the unchanged conus.py, then runs
+        # both spot checks on the same bytes (pipeline/shared_hrrr.py). Each output is judged on its own:
+        # - Pages (as before): a failed build or check republishes the previous CONUS data unchanged (or none), and never
+        #   blocks the Tri-State deployment. Every field of the newest run's f06 is decoded from the built tiles and
+        #   compared with the GRIB grid (airports, the field's maximum and random non-zero cells, all three zoom levels).
+        # - R2: a failed build or check uploads nothing, so the bucket keeps its HRRR data (r2_ok=false).
         run: |
-          python pipeline/test_conus.py \
-            && python pipeline/conus.py --site _site --prev _conus_prev --published "https://wxman33.github.io/forecast-ops-maps" --changed-output "$GITHUB_OUTPUT" \
-            && python pipeline/spotcheck_conus.py _site auto 6 --json _site/data/conus/spotcheck.json \
+          python pipeline/test_conus.py && python pipeline/test_shared_hrrr.py \
+            && python pipeline/shared_hrrr.py --pages-site _site --pages-prev _conus_prev --pages-published "https://wxman33.github.io/forecast-ops-maps" \
+                 --pages-spotcheck-json _site/data/conus/spotcheck.json --r2-site _r2h --r2-prev _r2h_prev --r2-published "${R2_PUBLIC_URL%/}" \
+                 --changed-output "$GITHUB_OUTPUT" --status "$GITHUB_OUTPUT" \
+            || echo "::warning::shared HRRR build reported a failed output (see pages_ok / r2_ok)"
+          grep -q '^pages_ok=true$' "$GITHUB_OUTPUT" \
             || (rm -rf _site/data/conus && python pipeline/conus.py --carry-only --site _site --prev _conus_prev --published "https://wxman33.github.io/forecast-ops-maps") \
             || echo "::warning::CONUS tiles unavailable this run"
+          grep '^summary=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload the packed HRRR tiles to R2 and remove expired HRRR runs
+        # Only after both the R2 build and its spot check passed. This site holds only data/conus/index.json and
+        # data/conus/hrrr/, so the sync can neither upload nor prune NBM, RRFS or ECMWF objects. A failure here shows on the
+        # run but never blocks the Pages deployment.
+        if: steps.conus.outputs.r2_ok == 'true'
+        id: r2
+        continue-on-error: true
+        timeout-minutes: 10   # a hung upload fails this step only; it can't run the job to its limit and cancel the Pages deploy
+        shell: bash   # -o pipefail: a missing setting or failed upload fails this step (tee alone would hide it)
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python pipeline/r2_sync.py --site _r2h | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep this R2 HRRR build for the next run
+        if: steps.conus.outputs.r2_ok == 'true'
+        id: keep
+        continue-on-error: true
+        timeout-minutes: 2
+        run: rm -rf _r2h_prev && mkdir -p _r2h_prev && cp -r _r2h/data _r2h_prev/
+      - name: Save the R2 HRRR build cache
+        if: steps.keep.outcome == 'success'   # never cache a partial copy
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@v4
+        with: { path: _r2h_prev, key: "hrrr-r2-${{ github.run_id }}" }
       - name: NBM temperature and PoP tiles (beta; conus-v1) and source-grid spot check
         id: nbm
         # After the HRRR step (its fallback replaces data/conus); a failure republishes the previous NBM data unchanged

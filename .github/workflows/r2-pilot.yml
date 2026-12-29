@@ -5,6 +5,8 @@
 # Runs on the same schedule as the GitHub Pages build (HRRR maps) and can still be started by hand; the GitHub Pages maps
 # are not touched. Hours already uploaded are carried from the previous build (Actions cache, hash-checked), so each run
 # uploads only new hours, manifests and the indexes.
+# HRRR is built and uploaded by "HRRR maps" (hrrr.yml), from the same download as its GitHub Pages tiles: this build carries
+# no HRRR index (data/conus/index.json), so its sync never uploads or prunes HRRR.
 # ECMWF is built by its own twice-daily job (ecmwf-r2.yml): this build carries no ECMWF index, so its sync never prunes ECMWF.
 name: R2 maps (CONUS packed tiles)
 on:
@@ -32,10 +34,6 @@ jobs:
       - name: Restore the previous R2 build
         uses: actions/cache/restore@v4
         with: { path: _r2_prev, key: "r2-${{ github.run_id }}", restore-keys: "r2-" }
-      - name: Build packed HRRR tiles (hours already in the bucket are carried, new hours processed) and check them against the GRIB
-        run: |
-          python pipeline/conus.py --pack --site _r2 --prev _r2_prev --published "${R2_PUBLIC_URL%/}"
-          python pipeline/spotcheck_conus.py _r2 auto 6
       - name: NBM temperature and PoP through Day 3 (F01-F48 hourly, F51-F72 3-hourly), packed, checked against the GRIB
         # A failed NBM build uploads no NBM index, so the sync keeps the NBM data already in the bucket; HRRR still uploads
         continue-on-error: true
