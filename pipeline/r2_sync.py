@@ -43,7 +43,16 @@ def plan(site, existing):
                 if hashlib.md5(fp.read()).hexdigest() == etag: kept.append(key); continue
         uploads.append((key, p, size, "no-cache" if mutable else "public, max-age=31536000, immutable"))
     deletes = sorted(k for k in existing if any(k.startswith(m) for m in prunable) and k not in files and not any(k.startswith(r) for r in retained))
+    guard_deletes(deletes, retained, prunable)
     return uploads, deletes, kept
+
+
+def guard_deletes(deletes, retained, prunable):
+    """Refuse (exit) a delete of an index, of anything outside a pruned model's own folder, or of anything inside a run
+    the fresh index still lists. plan() never produces one; this keeps a future change from doing so silently."""
+    bad = [k for k in deletes if k.endswith("/index.json") or k == "data/conus/index.json" or k.startswith("data/keep/")
+           or not any(k.startswith(m) for m in prunable) or any(k.startswith(r) for r in retained)]
+    if bad: sys.exit("refusing to delete protected objects: " + ", ".join(bad[:5]))
 
 
 def main():
