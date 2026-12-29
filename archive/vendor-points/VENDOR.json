@@ -1,0 +1,5 @@
+{
+ "source": "WxMan33/forecast-ops assets/ (ops-core.js, ops-data.js, model-trends.js, trend-archive-core.js, ops-point.js, point-sources.js)",
+ "commit": "fb4a358258eb6095da75d78d2186a561aafb3e76",
+ "note": "Used by archive/trends-points.js, so archived rows are made by exactly the commercial Model Blend's code (PointSources.assemble -> ModelTrends.capture). Re-copy when those files change. archive/vendor/ stays as it was for the paused Open-Meteo builder (archive/trends.js)."
+}
