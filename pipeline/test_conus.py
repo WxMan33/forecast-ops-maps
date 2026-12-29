@@ -343,6 +343,11 @@ _up, _del, _ = r2_sync.plan(_site({"ecmwf": ["2026122812", "2026122800"]}), _buc
 ok(_del == ["data/conus/ecmwf/2026122712/conus-v1-packed/t2m/f00.pack"], f"ECMWF-only sync prunes only its own expired run: {_del}")
 _up, _del, _ = r2_sync.plan(_site({"hrrr": ["2026122818"], "nbm": ["2026122818"]}), _bucket)
 ok(not any("/ecmwf/" in k for k in _del), f"a build without ECMWF never prunes ECMWF objects: {_del}")
+_b2 = {**_bucket, "data/conus/hrrr/2026122812/conus-v1-packed/t2m/f00.pack": 1}
+_up, _del, _ = r2_sync.plan(_site({"hrrr": ["2026122818"]}), _b2)
+ok(_del == ["data/conus/hrrr/2026122812/conus-v1-packed/t2m/f00.pack"], f"hrrr.yml's HRRR-only R2 site prunes only expired HRRR runs: {_del}")
+_up, _del, _ = r2_sync.plan(_site({"nbm": ["2026122818"]}), _b2)
+ok(not any("/hrrr/" in k for k in _del), f"r2-pilot's site (no HRRR index) never prunes HRRR: {_del}")
 # Actions caches: no workflow's restore-keys prefix may match another workflow's cache key (actions/cache restores the
 # newest key starting with the prefix, so r2-pilot restoring "r2-" would pick up an "r2-ecmwf-..." build and rebuild everything)
 import glob as _glob, re as _re  # noqa: E402
