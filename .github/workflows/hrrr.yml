@@ -80,11 +80,12 @@ jobs:
         run: python pipeline/r2_sync.py --site _r2h | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep this R2 HRRR build for the next run
         if: steps.conus.outputs.r2_ok == 'true'
+        id: keep
         continue-on-error: true
         timeout-minutes: 2
         run: rm -rf _r2h_prev && mkdir -p _r2h_prev && cp -r _r2h/data _r2h_prev/
       - name: Save the R2 HRRR build cache
-        if: steps.conus.outputs.r2_ok == 'true'
+        if: steps.keep.outcome == 'success'   # never cache a partial copy
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/cache/save@v4
